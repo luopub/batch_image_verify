@@ -23,8 +23,9 @@ goto ref_loop
 :ref_done
 :cand_prompt
 if "%CAND%"=="" set /p "CAND=Candidates folder: "
-if "%OUT%"=="" set /p "OUT=Output folder [results]: "
-if "%OUT%"=="" set "OUT=results"
+rem Prompt for output folder; empty input defaults to the candidates folder
+if "%OUT%"=="" set /p "OUT=Output folder [candidates folder]: "
+if "%OUT%"=="" set "OUT=%CAND:"=%"
 if not "%MODEL%"=="" goto model_chosen
 echo.
 echo Model options:
@@ -62,6 +63,23 @@ set "DASHSCOPE_API_KEY=%DASHSCOPE_KEY%"
 goto have_key
 :have_key
 :run_verify
+echo.
+echo ============================================
+echo  Confirm parameters:
+echo ============================================
+echo   Reference : %REF%
+echo   Candidates: %CAND%
+echo   Output    : %OUT%
+echo   Model     : %MODEL% (%PROVIDER%)
+if not "%API_BASE%"=="" echo   API base  : %API_BASE%
+echo.
+set "CONFIRM="
+set /p "CONFIRM=Run with these parameters? [Y/n]: "
+if /i "%CONFIRM%"=="n" (
+    echo Aborted by user.
+    pause
+    exit /b 0
+)
 echo.
 set "PY=python"
 where python >nul 2>nul || set "PY=C:\Users\LENOVO\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
