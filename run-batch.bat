@@ -1,0 +1,63 @@
+@echo off
+chcp 65001 >nul
+setlocal
+title Batch Image Verify
+set "REF=%~1"
+set "CAND=%~2"
+set "OUT=%~3"
+set "MODEL=%~4"
+echo ============================================
+echo  Batch Image Verify
+echo  product photo (reference) vs AI scene images
+echo ============================================
+echo.
+if not "%REF%"=="" goto cand_prompt
+echo Reference image file path(s):
+echo   Type one file path per line. Press Enter on an empty line to finish.
+:ref_loop
+set "LINE="
+set /p "LINE=  > "
+if "%LINE%"=="" goto ref_done
+if "%REF%"=="" (set "REF=%LINE%") else (set "REF=%REF%;%LINE%")
+goto ref_loop
+:ref_done
+:cand_prompt
+if "%CAND%"=="" set /p "CAND=Candidates folder: "
+if "%OUT%"=="" set /p "OUT=Output folder [results]: "
+if "%OUT%"=="" set "OUT=results"
+if not "%MODEL%"=="" goto model_chosen
+echo.
+echo Model options:
+echo   1 = qwen3-vl:8b    (local, accurate, ~1-1.5 min per image)
+echo   2 = qwen2.5vl:3b   (local, fast, ~10 s per image, may miss details)
+echo   3 = Zhipu GLM-4.6V (cloud, most accurate, needs API key)
+set "MODEL="
+set /p "MODEL=Choose model [1/2/3, Enter=1]: "
+if "%MODEL%"=="" set "MODEL=1"
+set "MODEL=%MODEL: =%"
+:model_chosen
+set "PROVIDER=ollama"
+set "API_BASE="
+if "%MODEL%"=="1" set "MODEL=qwen3-vl:8b"
+if "%MODEL%"=="2" set "MODEL=qwen2.5vl:3b"
+if "%MODEL%"=="3" goto zhipu_model
+goto run_verify
+:zhipu_model
+set "MODEL=glm-4.6v"
+set "PROVIDER=openai"
+set "API_BASE=https://open.bigmodel.cn/api/paas/v4"
+if defined OPENAI_API_KEY goto have_key
+set /p "ZHIPU_KEY=Enter Zhipu API key: "
+set "OPENAI_API_KEY=%ZHIPU_KEY%"
+:have_key
+:run_verify
+echo.
+set "PY=python"
+where python >nul 2>nul || set "PY=C:\Users\LENOVO\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
+set "PROVIDER_ARGS="
+if "%PROVIDER%"=="openai" set "PROVIDER_ARGS=--provider openai --api-base %API_BASE%"
+echo Running: %PY% "%~dp0batch_verify.py" --reference "%REF%" --candidates "%CAND%" --output "%OUT%" --model "%MODEL%" %PROVIDER_ARGS%
+echo.
+"%PY%" "%~dp0batch_verify.py" --reference "%REF%" --candidates "%CAND%" --output "%OUT%" --model "%MODEL%" %PROVIDER_ARGS%
+echo.
+pause
