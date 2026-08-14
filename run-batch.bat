@@ -31,8 +31,9 @@ echo Model options:
 echo   1 = qwen3-vl:8b    (local, accurate, ~1-1.5 min per image)
 echo   2 = qwen2.5vl:3b   (local, fast, ~10 s per image, may miss details)
 echo   3 = Zhipu GLM-4.6V (cloud, most accurate, needs API key)
+echo   4 = qwen3.8-max    (cloud, Aliyun DashScope, needs API key)
 set "MODEL="
-set /p "MODEL=Choose model [1/2/3, Enter=1]: "
+set /p "MODEL=Choose model [1/2/3/4, Enter=1]: "
 if "%MODEL%"=="" set "MODEL=1"
 set "MODEL=%MODEL: =%"
 :model_chosen
@@ -41,14 +42,24 @@ set "API_BASE="
 if "%MODEL%"=="1" set "MODEL=qwen3-vl:8b"
 if "%MODEL%"=="2" set "MODEL=qwen2.5vl:3b"
 if "%MODEL%"=="3" goto zhipu_model
+if "%MODEL%"=="4" goto qwen_model
 goto run_verify
 :zhipu_model
 set "MODEL=glm-4.6v"
 set "PROVIDER=openai"
 set "API_BASE=https://open.bigmodel.cn/api/paas/v4"
-if defined OPENAI_API_KEY goto have_key
+if defined ZHIPUAI_API_KEY goto have_key
 set /p "ZHIPU_KEY=Enter Zhipu API key: "
-set "OPENAI_API_KEY=%ZHIPU_KEY%"
+set "ZHIPUAI_API_KEY=%ZHIPU_KEY%"
+goto have_key
+:qwen_model
+set "MODEL=qwen3.8-max"
+set "PROVIDER=openai"
+set "API_BASE=https://dashscope.aliyuncs.com/compatible-mode/v1"
+if defined DASHSCOPE_API_KEY goto have_key
+set /p "DASHSCOPE_KEY=Enter DashScope API key: "
+set "DASHSCOPE_API_KEY=%DASHSCOPE_KEY%"
+goto have_key
 :have_key
 :run_verify
 echo.

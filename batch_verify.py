@@ -13,11 +13,16 @@ batch_verify.py - 批量核对 "AI 生成使用场景图" 与 "实物图" 的产
 默认使用本地 Ollama 视觉模型（无需 API key）：
     python batch_verify.py --reference real.png --candidates scenes/ --output results/
 
-也可使用 OpenAI 兼容接口（如 GPT-4o / Claude）：
+也可使用 OpenAI 兼容接口（如 GPT-4o / GLM-4.6V / qwen3.8-max）：
     set OPENAI_API_KEY=sk-...
     set OPENAI_BASE_URL=https://api.openai.com/v1
     python batch_verify.py --reference real.png --candidates scenes/ --output results/ ^
         --provider openai --model gpt-4o
+
+云端模型按模型名前缀自动选择 API key 环境变量与默认接口地址：
+    glm*  -> ZHIPUAI_API_KEY，https://open.bigmodel.cn/api/paas/v4
+    qwen* -> DASHSCOPE_API_KEY，https://dashscope.aliyuncs.com/compatible-mode/v1
+    其他  -> OPENAI_API_KEY（接口地址需用 --api-base 指定）
 """
 
 import argparse
@@ -154,7 +159,15 @@ def quick_checks(reference_path, candidate_path):
     return problems
 
 
-def call_ollama(model, image_b64_list, prompt, base_url, timeout):
+def record_usage(prompt_tokens, completion_tokens, model, tag=""):
+    """记录单次调用的 token 用量：累计到全局并打印本次数值。"""
+    TOKEN_USAGE["prompt"] += prompt_tokens
+    TOKEN_USAGE["completion"] += completion_tokens
+    label = f" [{tag}]" if tag else ""
+    log(f"    token{label}({model}): 输入 {prompt_tokens:,}，输出 {completion_tokens:,}")
+
+
+def call_ollama(model, image_b64_list, prompt, base_url, timeout, tag=""):
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt, "images": image_b64_list}],
@@ -170,12 +183,12 @@ def call_ollama(model, image_b64_list, prompt, base_url, timeout):
     )
     with urlopen_no_proxy(req, timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    TOKEN_USAGE["prompt"] += int(data.get("prompt_eval_count", 0) or 0)
-    TOKEN_USAGE["completion"] += int(data.get("eval_count", 0) or 0)
+    record_usage(int(data.get("prompt_eval_count", 0) or 0),
+                 int(data.get("eval_count", 0) or 0), model, tag)
     return data["message"]["content"]
 
 
-def call_openai(model, image_b64_list, prompt, api_key, base_url, timeout):
+def call_openai(model, image_b64_list, prompt, api_key, base_url, timeout, tag=""):
     content = [{"type": "text", "text": prompt}]
     for b64 in image_b64_list:
         content.append(
@@ -201,8 +214,8 @@ def call_openai(model, image_b64_list, prompt, api_key, base_url, timeout):
             with urlopen_no_proxy(req, timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             usage = data.get("usage", {})
-            TOKEN_USAGE["prompt"] += int(usage.get("prompt_tokens", 0) or 0)
-            TOKEN_USAGE["completion"] += int(usage.get("completion_tokens", 0) or 0)
+            record_usage(int(usage.get("prompt_tokens", 0) or 0),
+                         int(usage.get("completion_tokens", 0) or 0), model, tag)
             return data["choices"][0]["message"]["content"]
         except urllib.error.HTTPError as exc:
             last_err = exc
@@ -331,10 +344,11 @@ def verify_one(reference_path, candidate_path, provider, model, ollama_url, api_
     last_text = ""
     result = None
     for attempt in range(1, 6):
+        tag = "细节图鉴定" if is_detail_shot else "主检查"
         if provider == "ollama":
-            text = call_ollama(model, [image_b64], prompt, ollama_url, timeout)
+            text = call_ollama(model, [image_b64], prompt, ollama_url, timeout, tag)
         else:
-            text = call_openai(model, [image_b64], prompt, api_key, api_base, timeout)
+            text = call_openai(model, [image_b64], prompt, api_key, api_base, timeout, tag)
         last_text = text
         if text.strip() and looks_parseable(text):
             result = normalize_result(None, text)
@@ -370,9 +384,9 @@ def detect_detail_shot(provider, model, image_b64, ollama_url, api_key, api_base
     for attempt in range(3):
         try:
             if provider == "ollama":
-                text = call_ollama(model, [image_b64], DETAIL_DETECT_PROMPT, ollama_url, timeout)
+                text = call_ollama(model, [image_b64], DETAIL_DETECT_PROMPT, ollama_url, timeout, "细节检测")
             else:
-                text = call_openai(model, [image_b64], DETAIL_DETECT_PROMPT, api_key, api_base, timeout)
+                text = call_openai(model, [image_b64], DETAIL_DETECT_PROMPT, api_key, api_base, timeout, "细节检测")
             if text.strip() and looks_parseable(text):
                 parsed = extract_json(text)
                 if isinstance(parsed, dict) and isinstance(parsed.get("detail"), bool):
@@ -422,9 +436,9 @@ def run_physics_audit(provider, model, candidate_path, ollama_url, api_key, api_
     for attempt in range(3):
         try:
             if provider == "ollama":
-                text = call_ollama(model, [image_b64], PHYSICS_AUDIT_PROMPT, ollama_url, timeout)
+                text = call_ollama(model, [image_b64], PHYSICS_AUDIT_PROMPT, ollama_url, timeout, "物理专项")
             else:
-                text = call_openai(model, [image_b64], PHYSICS_AUDIT_PROMPT, api_key, api_base, timeout)
+                text = call_openai(model, [image_b64], PHYSICS_AUDIT_PROMPT, api_key, api_base, timeout, "物理专项")
             if text.strip() and looks_parseable(text):
                 parsed = extract_json(text)
                 if isinstance(parsed, dict) and parsed.get("verdict") in ("pass", "fail", "needs-human"):
@@ -441,9 +455,9 @@ def locate_bbox(provider, model, image_bytes, ollama_url, api_key, api_base, tim
     for attempt in range(3):
         try:
             if provider == "ollama":
-                text = call_ollama(model, [b64], LOCATE_PROMPT, ollama_url, timeout)
+                text = call_ollama(model, [b64], LOCATE_PROMPT, ollama_url, timeout, "定位")
             else:
-                text = call_openai(model, [b64], LOCATE_PROMPT, api_key, api_base, timeout)
+                text = call_openai(model, [b64], LOCATE_PROMPT, api_key, api_base, timeout, "定位")
             if text.strip() and looks_parseable(text):
                 parsed = extract_json(text)
                 b = parsed.get("bbox")
@@ -767,10 +781,28 @@ def main():
     if args.provider == "openai":
         import os
 
-        api_key = os.environ.get("OPENAI_API_KEY", "")
+        # 按模型名前缀选择 API key 环境变量：
+        #   glm*  -> ZHIPUAI_API_KEY（智谱）
+        #   qwen* -> DASHSCOPE_API_KEY（阿里百炼 DashScope）
+        #   其他  -> OPENAI_API_KEY
+        model_l = args.model.lower()
+        if model_l.startswith("glm"):
+            env_name = "ZHIPUAI_API_KEY"
+        elif model_l.startswith("qwen"):
+            env_name = "DASHSCOPE_API_KEY"
+        else:
+            env_name = "OPENAI_API_KEY"
+        api_key = os.environ.get(env_name, "")
         if not api_key:
-            log("错误：provider=openai 需要设置环境变量 OPENAI_API_KEY")
+            log(f"错误：provider=openai 且模型为 {args.model}，需要设置环境变量 {env_name}")
             sys.exit(1)
+
+        # 未显式指定 --api-base 时，按模型给出已知云厂商的默认接口地址
+        if args.api_base == "https://api.openai.com/v1":
+            if model_l.startswith("glm"):
+                args.api_base = "https://open.bigmodel.cn/api/paas/v4"
+            elif model_l.startswith("qwen"):
+                args.api_base = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
     if not args.no_sort:
         for sub in SORT_DIRS.values():

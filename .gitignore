@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 运行输出（核验结果与归档图片）
+results/
+passed/
+failed/
+needs-human/
+
+# 本地测试图片（按需取消注释）
+# *.png
+# *.jpg
+# *.jpeg
+# *.webp
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
