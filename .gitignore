@@ -7,6 +7,7 @@ venv/
 
 # 运行输出（核验结果与归档图片）
 results/
+ref/
 passed/
 failed/
 needs-human/

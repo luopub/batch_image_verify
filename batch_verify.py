@@ -526,6 +526,36 @@ def resolve_references(reference_arg):
     return refs
 
 
+def build_merged_reference(references, out_dir):
+    """把所有基准图合并为一张参考图，之后只用这一张图与候选图逐个比较。
+    合并规则：
+    - 只有 1 张基准图：直接使用原图（不另存）。
+    - 2-4 张：按 2x2 网格拼接（每格 512x512，居中留白），缩放/输出为 1024x1024，
+      保存为 out_dir/ref/reference_images.jpg。
+    返回用于比较的参考图路径。"""
+    if len(references) == 1:
+        return references[0]
+    if len(references) > 4:
+        log(f"警告：基准图共 {len(references)} 张，超过 4 张，只取前 4 张参与合并")
+        references = references[:4]
+    if not HAVE_PIL:
+        raise RuntimeError("需要 Pillow 来合并基准图（pip install pillow）")
+    ref_dir = out_dir / "ref"
+    ref_dir.mkdir(parents=True, exist_ok=True)
+    merged_path = ref_dir / "reference_images.jpg"
+    canvas_size, cell = 1024, 512
+    canvas = Image.new("RGB", (canvas_size, canvas_size), (255, 255, 255))
+    for idx, p in enumerate(references):
+        im = Image.open(p).convert("RGB")
+        im.thumbnail((cell, cell), Image.LANCZOS)
+        x = (idx % 2) * cell + (cell - im.width) // 2
+        y = (idx // 2) * cell + (cell - im.height) // 2
+        canvas.paste(im, (x, y))
+    canvas.save(merged_path, format="JPEG", quality=95)
+    log(f"已将 {len(references)} 张基准图按 2x2 合并为参考图: {merged_path}")
+    return merged_path
+
+
 def merge_existing_rows(out_dir, current_rows):
     """把输出目录里已有的逐图结果与本次结果合并，支持分批重跑不丢报告。"""
     merged = {}
@@ -606,9 +636,10 @@ def write_summary(out_dir, rows):
 ILLEGAL_FS_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
-def sanitize_reason(reason, max_len=50):
-    """把错误原因转成安全的文件名字段（去掉非法字符、截断）。"""
-    s = ILLEGAL_FS_CHARS.sub("_", reason).strip().strip(".")
+def sanitize_reason(reason, max_len=200):
+    """把错误原因转成安全的文件名字段（非法字符直接去掉、截断）。"""
+    s = ILLEGAL_FS_CHARS.sub("", reason)  # \ / : * ? " < > | 及控制字符直接删除
+    s = re.sub(r"\s+", " ", s).strip().strip(".")
     s = s.replace("，判定为fail", "").replace("，判定为通过", "")
     s = s.replace("，需要人工查看", "").replace("，需要人工确认", "")
     s = s[:max_len].rstrip(" .")
@@ -777,6 +808,12 @@ def main():
     out_dir = Path(args.output).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # 多张基准图先合并为一张参考图，之后只用这一张图与候选图比较
+    merged_ref = build_merged_reference(references, out_dir)
+    compare_refs = [merged_ref]
+    if len(references) > 1:
+        log(f"参考图来源：{'；'.join(r.name for r in references)}")
+
     api_key = None
     if args.provider == "openai":
         import os
@@ -807,7 +844,7 @@ def main():
     if not args.no_sort:
         for sub in SORT_DIRS.values():
             (out_dir / sub).mkdir(parents=True, exist_ok=True)
-    run_all_references(references, candidates, out_dir, args, api_key)
+    run_all_references(compare_refs, candidates, out_dir, args, api_key)
 
 
 if __name__ == "__main__":

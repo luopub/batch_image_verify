@@ -12,13 +12,19 @@ echo  product photo (reference) vs AI scene images
 echo ============================================
 echo.
 if not "%REF%"=="" goto cand_prompt
-echo Reference image file path(s):
+echo Reference image file path(s) (max 4):
 echo   Type one file path per line. Press Enter on an empty line to finish.
+set "REFCOUNT=0"
 :ref_loop
+if %REFCOUNT% geq 4 (
+    echo   Max 4 reference images reached, input finished.
+    goto ref_done
+)
 set "LINE="
 set /p "LINE=  > "
 if "%LINE%"=="" goto ref_done
 if "%REF%"=="" (set "REF=%LINE%") else (set "REF=%REF%;%LINE%")
+set /a REFCOUNT+=1
 goto ref_loop
 :ref_done
 :cand_prompt
